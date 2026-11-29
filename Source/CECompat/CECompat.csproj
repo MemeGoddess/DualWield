@@ -20,7 +20,7 @@
     <DebugSymbols>true</DebugSymbols>
     <DebugType>portable</DebugType>
     <Optimize>false</Optimize>
-		<OutputPath>..\$(Version)\Assemblies</OutputPath>
+		<OutputPath>..\..\$(Version)\Assemblies</OutputPath>
 		<DefineConstants>DEBUG;TRACE</DefineConstants>
     <ErrorReport>prompt</ErrorReport>
     <WarningLevel>4</WarningLevel>

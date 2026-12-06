@@ -27,8 +27,8 @@ namespace DualWield
         public float DynamicCooldownP = 5;
         public float DynamicAccP = 0.5f;
 
-        public float MeleeAngle = 270;
-        public float RangedAngle = 135f;
+        public int MeleeAngle = 270;
+        public int RangedAngle = 135;
         public float MeleeXOffset = 0.4f;
         public float RangedXOffset = 0.1f;
         public float MeleeZOffset = 0f;
@@ -343,8 +343,8 @@ namespace DualWield
             Scribe_Values.Look(ref DynamicCooldownP, nameof(DynamicCooldownP), 5f);
             Scribe_Values.Look(ref DynamicAccP, nameof(DynamicAccP), 0.5f);
 
-            Scribe_Values.Look(ref MeleeAngle, nameof(MeleeAngle), 270f);
-            Scribe_Values.Look(ref RangedAngle, nameof(RangedAngle), 135f);
+            Scribe_Values.Look(ref MeleeAngle, nameof(MeleeAngle), 270);
+            Scribe_Values.Look(ref RangedAngle, nameof(RangedAngle), 135);
             Scribe_Values.Look(ref MeleeXOffset, nameof(MeleeXOffset), 0.4f);
             Scribe_Values.Look(ref RangedXOffset, nameof(RangedXOffset), 0.1f);
             Scribe_Values.Look(ref MeleeZOffset, nameof(MeleeZOffset), 0f);

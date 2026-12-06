@@ -1,427 +1,334 @@
 ﻿using System;
 using System.Collections.Generic;
-using System.Reflection;
 using System.Reflection.Emit;
+using DualWield.Extensions;
+using DualWield.Storage;
 using HarmonyLib;
 using UnityEngine;
 using Verse;
-// ReSharper disable InconsistentNaming
-// ReSharper disable UnusedType.Global
 
-namespace DualWield.Harmony
+namespace DualWield.Harmony;
+
+[HarmonyPatch(typeof(PawnRenderUtility), nameof(PawnRenderUtility.DrawEquipmentAndApparelExtras))]
+public static class PawnRenderUtility_DrawEquipmentAndApparelExtras_DualWield_Patch
 {
-    [HarmonyPatch(typeof(UIRoot_Entry), "Init")]
-    public static class UIRoot_Entry_Init_IncompatibleModifications_Patch
+    [HarmonyTranspiler]
+    public static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions, ILGenerator generator)
     {
-        [HarmonyPostfix]
-        public static void Postfix()
+        var focusTargField = AccessTools.Field(typeof(Stance_Busy), nameof(Stance_Busy.focusTarg));
+        var targetHasThingGetter = AccessTools.PropertyGetter(typeof(LocalTargetInfo), nameof(LocalTargetInfo.HasThing));
+        var drawEquipmentAimingMethod = AccessTools.Method(typeof(PawnRenderUtility), nameof(PawnRenderUtility.DrawEquipmentAiming), new[]
         {
-            if (AccessTools.TypeByName("Tacticowl.ModSettings_Tacticowl") != null) 
-                CreateHereticalModificationsDialog();
+            typeof(Thing),
+            typeof(Vector3),
+            typeof(float)
+        });
+        var rotatedByMethod = AccessTools.Method(typeof(Vector3Utility), nameof(Vector3Utility.RotatedBy), new[]
+        {
+            typeof(Vector3),
+            typeof(float)
+        });
+        var vectorMultiplyMethod = AccessTools.Method(typeof(Vector3), "op_Multiply", new[]
+        {
+            typeof(Vector3),
+            typeof(float)
+        });
+        var vectorAddMethod = AccessTools.Method(typeof(Vector3), "op_Addition", new[]
+        {
+            typeof(Vector3),
+            typeof(Vector3)
+        });
+        var vectorConstructor = AccessTools.Constructor(typeof(Vector3), new[]
+        {
+            typeof(float),
+            typeof(float),
+            typeof(float)
+        });
+        var carryWeaponOpenlyMethod = AccessTools.Method(typeof(PawnRenderUtility), nameof(PawnRenderUtility.CarryWeaponOpenly), new[]
+        {
+            typeof(Pawn)
+        });
+        var drawCarriedWeaponMethod = AccessTools.Method(typeof(PawnRenderUtility), nameof(PawnRenderUtility.DrawCarriedWeapon), new[]
+        {
+            typeof(ThingWithComps),
+            typeof(Vector3),
+            typeof(Rot4),
+            typeof(float)
+        });
+        var tryGetArmAimDataMethod = AccessTools.Method(typeof(PawnRenderUtility_DrawEquipmentAndApparelExtras_DualWield_Patch), nameof(TryGetNextArmAimData));
+        var tryGetNextCarriedWeaponMethod = AccessTools.Method(typeof(PawnRenderUtility_DrawEquipmentAndApparelExtras_DualWield_Patch), nameof(TryGetNextCarriedWeapon));
+
+        var matcher = new CodeMatcher(instructions)
+            .MatchStartForward(
+                new CodeMatch(OpCodes.Ldloc_3),
+                new CodeMatch(ci => ci.LoadsField(focusTargField, byAddress: true)),
+                new CodeMatch(ci => ci.Calls(targetHasThingGetter))
+            );
+
+        if (!matcher.IsValid)
+        {
+            Log.Warning("[Tacticowl] Failed to patch PawnRenderUtility.DrawEquipmentAndApparelExtras: warmup/cooldown target block not found.");
+            return instructions;
         }
 
-        private static void CreateHereticalModificationsDialog()
-        {
-            const string text = @"Dual Wield - Continued
+        var startPos = matcher.Pos;
 
-Incompatible version of Run and Gun detected, please use Meme Goddess' version.";
-            Find.WindowStack.Add(new Dialog_MessageBox(text));
+        matcher.MatchStartForward(
+            new CodeMatch(ci => ci.Calls(rotatedByMethod)),
+            new CodeMatch(OpCodes.Ldloc_S),
+            new CodeMatch(ci => ci.Calls(vectorMultiplyMethod))
+        );
+        if (!matcher.IsValid)
+        {
+            Log.Warning("[Tacticowl] Failed to patch PawnRenderUtility.DrawEquipmentAndApparelExtras: drawDistanceFactor local load not found.");
+            return instructions;
         }
+
+        var drawDistanceFactorOperand = matcher.InstructionAt(1).operand;
+
+        matcher.MatchStartForward(
+            new CodeMatch(ci => ci.Calls(drawEquipmentAimingMethod)),
+            new CodeMatch(ci => ci.opcode == OpCodes.Br_S || ci.opcode == OpCodes.Br)
+        );
+        if (!matcher.IsValid)
+        {
+            Log.Warning("[Tacticowl] Failed to patch PawnRenderUtility.DrawEquipmentAndApparelExtras: DrawEquipmentAiming branch-out block not found.");
+            return instructions;
+        }
+
+        var endPos = matcher.Pos + 1;
+        var num2Operand = matcher.InstructionAt(-1).operand;
+        var branchTarget = matcher.InstructionAt(1).operand;
+        var armIndexLocal = generator.DeclareLocal(typeof(int));
+        var baseDrawPosLocal = generator.DeclareLocal(typeof(Vector3));
+        var armDrawPosLocal = generator.DeclareLocal(typeof(Vector3));
+
+        matcher.Start().Advance(startPos);
+        var startLabels = new List<Label>(matcher.Instruction.labels);
+        matcher.Instruction.labels.Clear();
+
+        matcher.RemoveInstructions(endPos - startPos + 1);
+        var loopStartLabel = generator.DefineLabel();
+        var drawLabel = generator.DefineLabel();
+        var loopBreakLabel = generator.DefineLabel();
+
+        matcher.Insert(
+            new CodeInstruction(OpCodes.Ldc_I4_0) { labels = startLabels }, 
+            new CodeInstruction(OpCodes.Stloc, armIndexLocal), 
+            new CodeInstruction(OpCodes.Ldarg_1), 
+            new CodeInstruction(OpCodes.Stloc, baseDrawPosLocal), 
+            new CodeInstruction(OpCodes.Ldarg_0) { labels = new List<Label> { loopStartLabel } }, 
+            new CodeInstruction(OpCodes.Ldloc_S, drawDistanceFactorOperand), 
+            new CodeInstruction(OpCodes.Ldloc, baseDrawPosLocal), 
+            
+            // So Yayo's Animation finds the Vector3.RotatedBy in order to apply its patch 
+            new CodeInstruction(OpCodes.Ldc_R4, 0f),
+            new CodeInstruction(OpCodes.Call, rotatedByMethod),
+            
+            new CodeInstruction(OpCodes.Ldloca, armIndexLocal), 
+            new CodeInstruction(OpCodes.Ldloca_S, num2Operand), 
+            new CodeInstruction(OpCodes.Ldloca, armDrawPosLocal), 
+            new CodeInstruction(OpCodes.Call, tryGetArmAimDataMethod), 
+            new CodeInstruction(OpCodes.Dup), 
+            new CodeInstruction(OpCodes.Brtrue_S, drawLabel), 
+            new CodeInstruction(OpCodes.Pop), 
+            new CodeInstruction(OpCodes.Br_S, loopBreakLabel), 
+            new CodeInstruction(OpCodes.Nop) { labels = new List<Label> { drawLabel } }, 
+            new CodeInstruction(OpCodes.Ldloc, armDrawPosLocal), 
+            new CodeInstruction(OpCodes.Ldloc_S, num2Operand), 
+            new CodeInstruction(OpCodes.Call, drawEquipmentAimingMethod), 
+            new CodeInstruction(OpCodes.Br_S, loopStartLabel), 
+            new CodeInstruction(OpCodes.Br_S, branchTarget) { labels = new List<Label> { loopBreakLabel } } 
+        );
+
+        matcher.Start().MatchStartForward(
+            new CodeMatch(ci => ci.Calls(carryWeaponOpenlyMethod)),
+            new CodeMatch(ci => ci.opcode == OpCodes.Brfalse_S || ci.opcode == OpCodes.Brfalse)
+        );
+        if (!matcher.IsValid)
+        {
+            Log.Warning("[Tacticowl] Failed to patch PawnRenderUtility.DrawEquipmentAndApparelExtras: DrawCarriedWeapon block not found.");
+            return matcher.Instructions();
+        }
+
+        var carriedStartPos = matcher.Pos + 2;
+        matcher.MatchStartForward(new CodeMatch(ci => ci.Calls(drawCarriedWeaponMethod)));
+        if (!matcher.IsValid)
+        {
+            Log.Warning("[Tacticowl] Failed to patch PawnRenderUtility.DrawEquipmentAndApparelExtras: DrawCarriedWeapon call not found.");
+            return matcher.Instructions();
+        }
+
+        var carriedEndPos = matcher.Pos;
+        var carriedDrawDistanceFactorOperand = matcher.InstructionAt(-1).operand;
+        var carriedArmIndexLocal = generator.DeclareLocal(typeof(int));
+        var carriedFacingLocal = generator.DeclareLocal(typeof(Rot4));
+        var carriedDrawPosLocal = generator.DeclareLocal(typeof(Vector3));
+        matcher.Start().Advance(carriedStartPos);
+        var carriedStartLabels = new List<Label>(matcher.Instruction.labels);
+        matcher.Instruction.labels.Clear();
+        matcher.RemoveInstructions(carriedEndPos - carriedStartPos + 1);
+        var carriedLoopStartLabel = generator.DefineLabel();
+        var carriedDrawLabel = generator.DefineLabel();
+        var carriedLoopBreakLabel = generator.DefineLabel();
+        var carriedEvenOffsetLabel = generator.DefineLabel();
+        var carriedOffsetCompleteLabel = generator.DefineLabel();
+        var offsetDrawPosMethod =
+            AccessTools.Method(typeof(PawnRenderUtility_DrawEquipmentAndApparelExtras_DualWield_Patch),
+                nameof(OffsetDrawPos));
+
+        matcher.Insert(
+            new CodeInstruction(OpCodes.Ldc_I4_0) { labels = carriedStartLabels },
+            new CodeInstruction(OpCodes.Stloc, carriedArmIndexLocal),
+            new CodeInstruction(OpCodes.Ldarg_0) { labels = new List<Label> { carriedLoopStartLabel } },
+            new CodeInstruction(OpCodes.Ldloca, carriedArmIndexLocal),
+            new CodeInstruction(OpCodes.Ldarg_2),
+            new CodeInstruction(OpCodes.Ldloca, carriedFacingLocal),
+            new CodeInstruction(OpCodes.Call, tryGetNextCarriedWeaponMethod),
+            new CodeInstruction(OpCodes.Dup),
+            new CodeInstruction(OpCodes.Brtrue_S, carriedDrawLabel),
+            new CodeInstruction(OpCodes.Pop),
+            new CodeInstruction(OpCodes.Br_S, carriedLoopBreakLabel),
+            new CodeInstruction(OpCodes.Nop) { labels = new List<Label> { carriedDrawLabel } },
+            new CodeInstruction(OpCodes.Ldarg_1),
+            new CodeInstruction(OpCodes.Stloc, carriedDrawPosLocal),
+
+            new CodeInstruction(OpCodes.Ldloc, carriedArmIndexLocal),
+            new CodeInstruction(OpCodes.Ldarg_1),
+            new CodeInstruction(OpCodes.Ldloc, carriedFacingLocal),
+            new CodeInstruction(OpCodes.Call, offsetDrawPosMethod),
+            // new CodeInstruction(OpCodes.Ldc_I4_1),
+            // new CodeInstruction(OpCodes.And),
+            // new CodeInstruction(OpCodes.Brfalse_S, carriedEvenOffsetLabel),
+            
+            // // Offset offhand
+            // new CodeInstruction(OpCodes.Ldloc, carriedDrawPosLocal),
+            // new CodeInstruction(OpCodes.Ldc_R4, 0.1f),
+            // new CodeInstruction(OpCodes.Ldc_R4, 0f),
+            // new CodeInstruction(OpCodes.Ldc_R4, 0f),
+            // new CodeInstruction(OpCodes.Newobj, vectorConstructor),
+            // new CodeInstruction(OpCodes.Call, vectorAddMethod),
+            // new CodeInstruction(OpCodes.Stloc, carriedDrawPosLocal),
+            // new CodeInstruction(OpCodes.Br_S, carriedOffsetCompleteLabel),
+            //
+            // // Offset mainhand
+            // new CodeInstruction(OpCodes.Ldloc, carriedDrawPosLocal) { labels = new List<Label> { carriedEvenOffsetLabel } },
+            // new CodeInstruction(OpCodes.Ldc_R4, -0.1f),
+            // new CodeInstruction(OpCodes.Ldc_R4, 0f),
+            // new CodeInstruction(OpCodes.Ldc_R4, 0f),
+            // new CodeInstruction(OpCodes.Newobj, vectorConstructor),
+            // new CodeInstruction(OpCodes.Call, vectorAddMethod),
+            // new CodeInstruction(OpCodes.Stloc, carriedDrawPosLocal),
+            // new CodeInstruction(OpCodes.Nop) { labels = new List<Label> { carriedOffsetCompleteLabel } },
+            
+            
+            
+            // new CodeInstruction(OpCodes.Ldloc, carriedDrawPosLocal),
+            new CodeInstruction(OpCodes.Ldloc, carriedFacingLocal),
+            new CodeInstruction(OpCodes.Ldloc_S, carriedDrawDistanceFactorOperand),
+            new CodeInstruction(OpCodes.Call, drawCarriedWeaponMethod),
+            new CodeInstruction(OpCodes.Ldloc, carriedArmIndexLocal),
+            new CodeInstruction(OpCodes.Ldc_I4_1),
+            new CodeInstruction(OpCodes.Add),
+            new CodeInstruction(OpCodes.Stloc, carriedArmIndexLocal),
+            new CodeInstruction(OpCodes.Br_S, carriedLoopStartLabel),
+            new CodeInstruction(OpCodes.Nop) { labels = new List<Label> { carriedLoopBreakLabel } }
+        );
+
+        return matcher.Instructions();
     }
 
-    [HarmonyPatch(typeof(PawnRenderUtility), nameof(PawnRenderUtility.DrawEquipmentAndApparelExtras))]
-    [HarmonyPriority(Priority.High)]
-    public static class PawnRenderUtility_DrawEquipmentAndApparelExtras
+    private static Vector3 OffsetDrawPos(int armIndex, Vector3 drawPos, Rot4 facing)
     {
-        public static bool PatchApplied = false;
-        private static readonly MethodInfo MI_DrawEquipmentAiming =
-            AccessTools.Method(typeof(PawnRenderUtility), nameof(PawnRenderUtility.DrawEquipmentAiming),
-                new[] { typeof(ThingWithComps), typeof(Vector3), typeof(float) });
+        drawPos += new Vector3(armIndex % 2 != 0 ? 0.1f : -0.1f, 0f, 0f);
+        return drawPos;
+    }
 
-        private static readonly MethodInfo MI_PrepareOffhandDraw =
-            AccessTools.Method(
-                typeof(PawnRenderUtility_DrawEquipmentAndApparelExtras),
-                nameof(PrepareOffhandDraw),
-                new[]
-                {
-                    typeof(Pawn),
-                    typeof(ThingWithComps),
-                    typeof(Vector3),
-                    typeof(float),
-                    typeof(ThingWithComps).MakeByRefType(),
-                    typeof(Vector3).MakeByRefType(),
-                    typeof(float).MakeByRefType(),
-                });
+    private static ThingWithComps TryGetNextCarriedWeapon(Pawn pawn, ref int armIndex, Rot4 facing, out Rot4 armFacing)
+    {
+        armFacing = facing;
+        var component = DualWieldUtility.Component;
+        if (component == null || pawn?.equipment == null)
+            return null;
 
-        private static readonly MethodInfo MI_PrepareMainhandDraw =
-            AccessTools.Method(
-                typeof(PawnRenderUtility_DrawEquipmentAndApparelExtras),
-                nameof(PrepareMainHand),
-                new[]
-                {
-                    typeof(Pawn),
-                    typeof(ThingWithComps),
-                    typeof(Vector3),
-                    typeof(float),
-                    typeof(ThingWithComps).MakeByRefType(),
-                    typeof(Vector3).MakeByRefType(),
-                    typeof(float).MakeByRefType(),
-                });
+        var state = component.GetOrCreatePawnState(pawn);
+        state.RefreshFromPawn(pawn);
+        var armSlots = state.armSlots.Count;
+        if (Flags.DrawExtraWeaponsOnBack)
+            armSlots = Math.Min(armSlots, 2);
 
-        [ThreadStatic] internal static Pawn _ctxPawn;
-
-
-        public static bool Prefix(Pawn pawn, Vector3 drawPos, Rot4 facing, PawnRenderFlags flags)
+        for (; armIndex < armSlots; armIndex++)
         {
-            _ctxPawn = pawn;
-            return true;
+            var weaponId = state.armSlots[armIndex].boundEquipmentThingId;
+            if (weaponId < 0)
+                continue;
+
+            var weapon = pawn.equipment.AllEquipmentListForReading
+                .FirstOrDefault(x => x.thingIDNumber == weaponId);
+            if (weapon == null)
+                continue;
+            
+            return weapon;
         }
 
-        public static void Postfix(Pawn pawn, Vector3 drawPos, Rot4 facing, PawnRenderFlags flags)
+        return null;
+    }
+
+    private static Thing TryGetNextArmAimData(Pawn pawn, float drawDistanceFactor, Vector3 baseDrawPos, ref int armIndex, out float aimAngle, out Vector3 armDrawPos)
+    {
+        aimAngle = 0f;
+        armDrawPos = baseDrawPos;
+        var component = DualWieldUtility.Component;
+        if (component == null || pawn?.equipment == null)
+            return null;
+
+        var state = component.GetOrCreatePawnState(pawn);
+        state.RefreshFromPawn(pawn);
+        var nowTick = Find.TickManager?.TicksGame ?? 0;
+        var anyFiring = state.armSlots.Any(x => x.reservationType != ReservationType.None);
+
+        for (; armIndex < state.armSlots.Count; armIndex++)
         {
-            _ctxPawn = null;
+            var arm = state.armSlots[armIndex];
+            if (!anyFiring)
+                continue;
+
+            if (arm.untilTick < nowTick)
+                continue;
+
+            var weapon = pawn.equipment.AllEquipmentListForReading
+                .Find(x => x.thingIDNumber == arm.boundEquipmentThingId);
+            if (weapon == null)
+                continue;
+
+            var targetPos = arm.Target.HasThing
+                ? arm.Target.Thing.DrawPos
+                : arm.Target.Cell.ToVector3Shifted();
+
+            var num2 = 0f;
+            if ((targetPos - pawn.DrawPos).MagnitudeHorizontalSquared() > 0.001f)
+                num2 = (targetPos - pawn.DrawPos).AngleFlat();
+
+            var aimOverride = arm.Verb?.AimAngleOverride;
+            if (aimOverride.HasValue)
+                num2 = aimOverride.Value;
+
+            var activeCount = state.armSlots.Count;
+            var activeOrdinal = armIndex;
+            var fullSpread = activeCount * 10f;
+
+            var spreadOffset = activeCount > 1
+                ? Mathf.Lerp(-fullSpread, fullSpread, activeOrdinal / (float)(activeCount - 1))
+                : 0f;
+            var placementAngle = spreadOffset + num2;
+            var radius = 0.6f + weapon.def.equippedDistanceOffset;
+            var localOffset = new Vector3(0f, 0f, radius).RotatedBy(placementAngle) * drawDistanceFactor;
+            armDrawPos = baseDrawPos + localOffset;
+            aimAngle = num2;
+            armIndex++;
+            return weapon;
         }
 
-        public static IEnumerable<CodeInstruction> Transpiler(MethodBase __originalMethod, ILGenerator il,
-            IEnumerable<CodeInstruction> instructions)
-        {
-            var codes = new List<CodeInstruction>(instructions);
-
-            var pawnArgIndex = FindPawnArgumentIndex(__originalMethod);
-            if (pawnArgIndex < 0)
-            {
-                Log.Error("Couldn't find Pawn while trying to init Dual Wield, sad ;(");
-                return codes;
-            }
-
-            // OG
-            var lb_eq = il.DeclareLocal(typeof(ThingWithComps));
-            var lb_drawLoc = il.DeclareLocal(typeof(Vector3));
-            var lb_aimAngle = il.DeclareLocal(typeof(float));
-
-            // Main Hand Refs
-            var lb_mainEq = il.DeclareLocal(typeof(ThingWithComps));
-            var lb_mainPos = il.DeclareLocal(typeof(Vector3));
-            var lb_mainAngle = il.DeclareLocal(typeof(float));
-
-            // Offhand Refs
-            var lb_offEq = il.DeclareLocal(typeof(ThingWithComps));
-            var lb_offPos = il.DeclareLocal(typeof(Vector3));
-            var lb_offAngle = il.DeclareLocal(typeof(float));
-
-            for (int i = 0; i < codes.Count; i++)
-            {
-                var ci = codes[i];
-
-                if (ci.opcode != OpCodes.Call || !(ci.operand is MethodInfo mi) ||
-                    mi != MI_DrawEquipmentAiming) continue;
-
-                Label skipLabel = il.DefineLabel();
-                if (i + 1 < codes.Count)
-                    codes[i + 1].labels.Add(skipLabel);
-
-                // Patch draw location for Main hand
-                var injectedBefore = new List<CodeInstruction>
-                {
-                    new CodeInstruction(OpCodes.Stloc, lb_aimAngle),
-                    new CodeInstruction(OpCodes.Stloc, lb_drawLoc),
-                    new CodeInstruction(OpCodes.Stloc, lb_eq),
-
-                    LoadArg(pawnArgIndex),
-                    new CodeInstruction(OpCodes.Ldloc, lb_eq),
-                    new CodeInstruction(OpCodes.Ldloc, lb_drawLoc),
-                    new CodeInstruction(OpCodes.Ldloc, lb_aimAngle),
-
-                    new CodeInstruction(OpCodes.Ldloca_S, lb_mainEq),
-                    new CodeInstruction(OpCodes.Ldloca_S, lb_mainPos),
-                    new CodeInstruction(OpCodes.Ldloca_S, lb_mainAngle),
-                    new CodeInstruction(OpCodes.Call, MI_PrepareMainhandDraw),
-
-                    new CodeInstruction(OpCodes.Ldloc, lb_mainEq),
-                    new CodeInstruction(OpCodes.Ldloc, lb_mainPos),
-                    new CodeInstruction(OpCodes.Ldloc, lb_mainAngle),
-                };
-
-                codes.InsertRange(i, injectedBefore);
-                i += injectedBefore.Count;
-
-                // Optionally draw offhand, if they have one
-                var injectedAfter = new List<CodeInstruction>
-                {
-                    LoadArg(pawnArgIndex),
-                    new CodeInstruction(OpCodes.Ldloc, lb_eq),
-                    new CodeInstruction(OpCodes.Ldloc, lb_drawLoc),
-                    new CodeInstruction(OpCodes.Ldloc, lb_aimAngle),
-
-                    new CodeInstruction(OpCodes.Ldloca_S, lb_offEq),
-                    new CodeInstruction(OpCodes.Ldloca_S, lb_offPos),
-                    new CodeInstruction(OpCodes.Ldloca_S, lb_offAngle),
-
-                    new CodeInstruction(OpCodes.Call, MI_PrepareOffhandDraw),
-                    new CodeInstruction(OpCodes.Brfalse_S, skipLabel),
-
-                    new CodeInstruction(OpCodes.Ldloc, lb_offEq),
-                    new CodeInstruction(OpCodes.Ldloc, lb_offPos),
-                    new CodeInstruction(OpCodes.Ldloc, lb_offAngle),
-                    new CodeInstruction(OpCodes.Call, MI_DrawEquipmentAiming),
-                };
-
-                codes.InsertRange(i + 1, injectedAfter);
-                i += injectedAfter.Count;
-            }
-
-            PatchApplied = true;
-            return codes;
-        }
-        public static bool PrepareOffhandDraw(
-            Pawn pawn,
-            ThingWithComps mainEq,
-            Vector3 drawLoc,
-            float aimAngle,
-            out ThingWithComps offEq,
-            out Vector3 offDrawPos,
-            out float offDrawAngle)
-        {
-            offEq = null;
-            offDrawPos = default;
-            offDrawAngle = default;
-
-            if (pawn?.equipment == null) return false;
-
-            if (!pawn.equipment.TryGetOffHandEquipment(out var offHandEquip) || offHandEquip == null)
-                return false;
-
-            if (offHandEquip == pawn.equipment.Primary)
-                return false;
-
-            var mainHandAngle = aimAngle;
-            var offHandAngle = aimAngle;
-
-            var mainStance = pawn.stances?.curStance as Stance_Busy;
-
-            Stance_Busy offHandStance = null;
-            var offHandStances = pawn.GetStancesOffHand();
-            if (offHandStances != null)
-                offHandStance = offHandStances.curStance as Stance_Busy;
-
-            var focusTarget = LocalTargetInfo.Invalid;
-            if (mainStance != null && !mainStance.neverAimWeapon)
-                focusTarget = mainStance.focusTarg;
-            else if (offHandStance != null && !offHandStance.neverAimWeapon)
-                focusTarget = offHandStance.focusTarg;
-
-            var mainHandAiming = CurrentlyAiming(mainStance);
-            var offHandAiming = CurrentlyAiming(offHandStance);
-
-            Vector3 offsetMainHand = default;
-            Vector3 offsetOffHand = default;
-
-            SetAnglesAndOffsets(mainEq, offHandEquip, aimAngle, pawn,
-                ref offsetMainHand, ref offsetOffHand,
-                ref mainHandAngle, ref offHandAngle,
-                mainHandAiming, offHandAiming);
-
-            if ((offHandAiming || mainHandAiming) && focusTarget != null)
-            {
-                offHandAngle = GetAimingRotation(pawn, focusTarget);
-
-                // Make sure offhand renders “on top”
-                offsetOffHand.y += 0.1f;
-            }
-
-            offEq = offHandEquip;
-            offDrawPos = drawLoc + offsetOffHand;
-            offDrawAngle = offHandAngle;
-            return true;
-        }
-
-        public static void PrepareMainHand(Pawn pawn,
-            ThingWithComps eq,
-            Vector3 drawLoc,
-            float aimAngle,
-            out ThingWithComps mainEq,
-            out Vector3 mainDrawPos,
-            out float mainDrawAngle)
-        {
-            mainEq = eq;
-            mainDrawPos = drawLoc;
-            mainDrawAngle = aimAngle;
-
-            if (pawn == null)
-                return;
-
-            var mainHandAngle = aimAngle;
-            var offHandAngle = aimAngle;
-
-            Vector3 offsetMainHand = default;
-            Vector3 offsetOffHand = default;
-            var mainStance = pawn.stances?.curStance as Stance_Busy;
-
-            Stance_Busy offHandStance = null;
-            var offHandStances = pawn.GetStancesOffHand();
-            if (offHandStances != null)
-                offHandStance = offHandStances.curStance as Stance_Busy;
-            var mainHandAiming = CurrentlyAiming(mainStance);
-            var offHandAiming = CurrentlyAiming(offHandStance);
-            if (!pawn.equipment.TryGetOffHandEquipment(out var offHandEquip) || offHandEquip == null)
-                return;
-            SetAnglesAndOffsets(eq, offHandEquip, aimAngle, pawn,
-                ref offsetMainHand, ref offsetOffHand,
-                ref mainHandAngle, ref offHandAngle,
-                mainHandAiming, offHandAiming);
-
-            mainEq = eq;
-            mainDrawPos = drawLoc + offsetMainHand;
-            mainDrawAngle = mainHandAngle;
-        }
-
-        private static int FindPawnArgumentIndex(MethodBase original)
-        {
-            var parameters = original.GetParameters();
-
-            var baseIndex = original.IsStatic ? 0 : 1;
-
-            for (var p = 0; p < parameters.Length; p++)
-            {
-                if (parameters[p].ParameterType == typeof(Pawn))
-                    return baseIndex + p;
-            }
-
-            return -1;
-        }
-
-        private static CodeInstruction LoadArg(int index)
-        {
-            // Use the short forms where possible
-            switch (index)
-            {
-                case 0:
-                    return new CodeInstruction(OpCodes.Ldarg_0);
-                case 1:
-                    return new CodeInstruction(OpCodes.Ldarg_1);
-                case 2:
-                    return new CodeInstruction(OpCodes.Ldarg_2);
-                case 3:
-                    return new CodeInstruction(OpCodes.Ldarg_3);
-                default:
-                    return new CodeInstruction(OpCodes.Ldarg_S, (byte)index);
-            }
-        }
-
-        private static void SetAnglesAndOffsets(Thing eq, ThingWithComps offHandEquip, float aimAngle, Pawn pawn,
-            ref Vector3 offsetMainHand, ref Vector3 offsetOffHand, ref float mainHandAngle, ref float offHandAngle,
-            bool mainHandAiming, bool offHandAiming)
-        {
-            var offHandIsMelee = IsMeleeWeapon(offHandEquip);
-            var mainHandIsMelee = IsMeleeWeapon(pawn.equipment.Primary);
-            var meleeAngleFlipped = DualWield.Settings.MeleeMirrored
-                ? 360 - DualWield.Settings.MeleeAngle
-                : DualWield.Settings.MeleeAngle;
-            var rangedAngleFlipped = DualWield.Settings.RangedMirrored
-                ? 360 - DualWield.Settings.RangedAngle
-                : DualWield.Settings.RangedAngle;
-
-            if (pawn.Rotation == Rot4.East)
-            {
-                offsetOffHand.y = -1f;
-                offsetOffHand.z = 0.1f;
-            }
-            else if (pawn.Rotation == Rot4.West)
-            {
-                offsetMainHand.y = -1f;
-                //zOffsetMain = 0.25f;
-                offsetOffHand.z = -0.1f;
-            }
-            else if (pawn.Rotation == Rot4.North)
-            {
-                if (!mainHandAiming && !offHandAiming)
-                {
-                    offsetMainHand.x =
-                        mainHandIsMelee ? DualWield.Settings.MeleeXOffset : DualWield.Settings.RangedXOffset;
-                    offsetOffHand.x = offHandIsMelee
-                        ? -DualWield.Settings.MeleeXOffset
-                        : -DualWield.Settings.RangedXOffset;
-                    offsetMainHand.z =
-                        mainHandIsMelee ? DualWield.Settings.MeleeZOffset : DualWield.Settings.RangedZOffset;
-                    offsetOffHand.z = offHandIsMelee
-                        ? -DualWield.Settings.MeleeZOffset
-                        : -DualWield.Settings.RangedZOffset;
-                    offHandAngle = offHandIsMelee ? DualWield.Settings.MeleeAngle : DualWield.Settings.RangedAngle;
-                    mainHandAngle = mainHandIsMelee ? meleeAngleFlipped : rangedAngleFlipped;
-
-                }
-                else
-                {
-                    offsetOffHand.x = -0.1f;
-                }
-            }
-            else
-            {
-                if (!mainHandAiming && !offHandAiming)
-                {
-                    offsetMainHand.y = 1f;
-                    offsetMainHand.x = mainHandIsMelee
-                        ? -DualWield.Settings.MeleeXOffset
-                        : -DualWield.Settings.RangedXOffset;
-                    offsetOffHand.x =
-                        offHandIsMelee ? DualWield.Settings.MeleeXOffset : DualWield.Settings.RangedXOffset;
-                    offsetMainHand.z = mainHandIsMelee
-                        ? -DualWield.Settings.MeleeZOffset
-                        : -DualWield.Settings.RangedZOffset;
-                    offsetOffHand.z =
-                        offHandIsMelee ? DualWield.Settings.MeleeZOffset : DualWield.Settings.RangedZOffset;
-                    offHandAngle = offHandIsMelee ? meleeAngleFlipped : rangedAngleFlipped;
-                    mainHandAngle = mainHandIsMelee ? DualWield.Settings.MeleeAngle : DualWield.Settings.RangedAngle;
-                }
-                else
-                {
-                    offsetOffHand.x = 0.1f;
-                }
-            }
-
-            if (pawn.Rotation.IsHorizontal) return;
-
-            if (DualWield.Settings.CustomRotations.TryGetValue((offHandEquip.def.defName), out var offHandValue))
-            {
-                offHandAngle += pawn.Rotation == Rot4.North
-                    ? offHandValue.extraRotation
-                    : -offHandValue.extraRotation;
-                //offHandAngle %= 360;
-            }
-
-            if (DualWield.Settings.CustomRotations.TryGetValue((eq.def.defName), out var mainHandValue))
-            {
-                mainHandAngle += pawn.Rotation == Rot4.North
-                    ? -mainHandValue.extraRotation
-                    : mainHandValue.extraRotation;
-                //mainHandAngle %= 360;
-            }
-        }
-
-
-        private static float GetAimingRotation(Pawn pawn, LocalTargetInfo focusTarg)
-        {
-            var pos = focusTarg.HasThing ? focusTarg.Thing.DrawPos : focusTarg.Cell.ToVector3Shifted();
-
-            var angle = 0f;
-            if ((pos - pawn.DrawPos).MagnitudeHorizontalSquared() > 0.001f)
-            {
-                angle = (pos - pawn.DrawPos).AngleFlat();
-            }
-
-            return angle;
-        }
-
-        private static bool CurrentlyAiming(Stance_Busy stance)
-        {
-            return stance != null && !stance.neverAimWeapon && stance.focusTarg.IsValid;
-        }
-
-        private static bool IsMeleeWeapon(ThingWithComps eq)
-        {
-            if (!(eq?.TryGetComp<CompEquippable>() is CompEquippable ceq)) return false;
-
-            return ceq.PrimaryVerb.IsMeleeAttack;
-        }
+        return null;
     }
 }

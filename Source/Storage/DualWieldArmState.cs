@@ -325,14 +325,26 @@ public class DualWieldPawnState : IExposable
 		return true;
 	}
 
-	public int FindFreeArm(bool defaultToPrimary = true)
+	public int FindFreeArm(bool defaultToPrimary = true, Pawn countSoftReservationsPawn = null)
 	{
 		if (armSlots.Count < 1)
 			return -1;
 
+		var reservations = 0;
+		if (countSoftReservationsPawn != null)
+		{
+			reservations += countSoftReservationsPawn.jobs.jobQueue.Count(x => x.job.def == JobDefOf.Equip);
+			if (countSoftReservationsPawn.CurJobDef == JobDefOf.Equip)
+				reservations++;
+		}
+		
 		for (var i = 0; i < armSlots.Count; i++)
 			if (!armSlots[i].isFilled)
-				return i;
+			{
+				if (reservations <= 0) 
+					return i;
+				reservations--;
+			}
 		
 		return defaultToPrimary ? 0 : -1;
 	}

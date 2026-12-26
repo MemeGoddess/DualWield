@@ -27,7 +27,7 @@ public static class FloatMenuOptionProvider_Equip_GetSingleOptionFor_DualWield_P
         if (state.armSlots.Count == 0)
             return;
 
-        var armIndex = state.FindFreeArm();
+        var armIndex = state.FindFreeArm(countSoftReservationsPawn: pawn);
         if (armIndex >= 0 && armIndex < state.armSlots.Count)
             __result.Label += " - " + state.armSlots[armIndex].Name;
     }

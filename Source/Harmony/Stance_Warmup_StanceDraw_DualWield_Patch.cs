@@ -30,6 +30,9 @@ public static class Stance_Warmup_StanceDraw_DualWield_Patch
 			
             if(__instance.verb == arm.Verb)
                 continue;
+            
+            if(arm.Target == LocalTargetInfo.Invalid)
+                continue;
 
             var ticksLeft = arm.untilTick - nowTick;
             switch (arm.reservationType)
@@ -40,6 +43,8 @@ public static class Stance_Warmup_StanceDraw_DualWield_Patch
                     break;
 				
                 case ReservationType.Cooldown:
+                    if(ticksLeft < 0)
+                        continue;
                     if(Find.Selector.IsSelected(pawn))
                         GenDraw.DrawCooldownCircle(pawn.Drawer.DrawPos + new Vector3(0.0f, 0.2f, 0.0f), Mathf.Min(0.5f, ticksLeft * (1f / 500f)));
                     break;

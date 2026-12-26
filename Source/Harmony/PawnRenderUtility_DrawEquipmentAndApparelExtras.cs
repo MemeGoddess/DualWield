@@ -293,7 +293,11 @@ public static class PawnRenderUtility_DrawEquipmentAndApparelExtras_DualWield_Pa
             if (!anyFiring)
                 continue;
 
-            if (arm.untilTick < nowTick)
+            if (arm.untilTick < nowTick && arm.renderUntilTick < nowTick)
+                continue;
+            
+            var target = arm.Target == LocalTargetInfo.Invalid ? arm.PreviousTarget : arm.Target;
+            if(target == LocalTargetInfo.Invalid)
                 continue;
 
             var weapon = pawn.equipment.AllEquipmentListForReading
@@ -301,9 +305,9 @@ public static class PawnRenderUtility_DrawEquipmentAndApparelExtras_DualWield_Pa
             if (weapon == null)
                 continue;
 
-            var targetPos = arm.Target.HasThing
-                ? arm.Target.Thing.DrawPos
-                : arm.Target.Cell.ToVector3Shifted();
+            var targetPos = target.HasThing
+                ? target.Thing.DrawPos
+                : target.Cell.ToVector3Shifted();
 
             var num2 = 0f;
             if ((targetPos - pawn.DrawPos).MagnitudeHorizontalSquared() > 0.001f)

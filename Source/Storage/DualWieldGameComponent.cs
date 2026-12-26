@@ -94,9 +94,6 @@ public class DualWieldGameComponent : GameComponent
 			return false;
 
 		var verb = busy.verb;
-		
-		if (verb == null)
-			return false;
 
 		if (verb is not Verb_LaunchProjectile)
 			return false;

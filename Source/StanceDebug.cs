@@ -1,10 +1,8 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Diagnostics;
-using System.Linq;
-using System.Text;
-using System.Threading.Tasks;
+﻿using System.Text;
+using DualWield.Extensions;
+using DualWield.Storage;
 using HarmonyLib;
+using Tacticowl.DualWield;
 using Verse;
 
 namespace DualWield
@@ -24,43 +22,54 @@ namespace DualWield
     {
         public static string GetStanceText(this Pawn pawn)
         {
-            var stance = pawn.stances.curStance;
-            var stanceBusy = stance is Stance_Busy _stanceBusy ? _stanceBusy.StanceBusy : false;
-            var stanceCooldown = stance is Stance_Busy _stanceBusyCooldown
-                ? _stanceBusyCooldown.ticksLeft.ToString()
-                : "0";
-            var stanceVerb = stance is Stance_Busy _stanceCooldown
-                ? (_stanceCooldown.verb.maneuver?.ToString() ?? (_stanceCooldown.verb is Verb_Shoot ? "Shoot" : ""))
-                  + " by "
-                  + (_stanceCooldown.verb.tool?.LabelCap ??
-                     _stanceCooldown.verb.EquipmentSource?.LabelNoParenthesisCap ?? "")
-                : "";
+            var component = DualWieldUtility.Component;
+            if (pawn == null || component == null)
+                return "";
+            var state = component.GetOrCreatePawnState(pawn);
 
-            var offHandStance = pawn.GetStancesOffHand()?.curStance;
-            var offHandStanceBusy = offHandStance is Stance_Busy _offHandStanceBusy
-                ? _offHandStanceBusy.StanceBusy
-                : false;
-            var offHandStanceCooldown = offHandStance is Stance_Busy _offHandStanceBusyCooldown
-                ? _offHandStanceBusyCooldown.ticksLeft.ToString()
-                : "0";
-            var offHandStanceVerb = offHandStance is Stance_Busy _offHandStanceCooldown
-                ? (_offHandStanceCooldown.verb?.maneuver?.ToString() ??
-                   (_offHandStanceCooldown.verb is Verb_Shoot ? "Shoot" : ""))
-                  + " by "
-                  + (_offHandStanceCooldown.verb?.tool?.LabelCap ??
-                     _offHandStanceCooldown.verb?.EquipmentSource.LabelNoParenthesisCap ?? "")
-                : "";
+            return GetArmStateText(state, Find.TickManager?.TicksGame ?? 0);
+        }
 
-            var stanceString = "";
-            if (stance != null && !(stance is Stance_Mobile && stanceCooldown == "0"))
-                stanceString += "\nM: " + stance.GetType().Name +
-                                $" (<color={(stanceBusy ? "red" : "green")}>{(stanceCooldown)}</color>) {stanceVerb}";
+        private static string GetArmStateText(DualWieldPawnState state, int nowTick)
+        {
+            var text = new StringBuilder();
+            foreach (var arm in state.armSlots)
+            {
+                var armName = string.IsNullOrEmpty(arm.Name) ? $"Arm (part {arm.partIndex})" : arm.Name;
+                var equipment = arm.BoundWeapon?.LabelNoParenthesisCap;
+                if (string.IsNullOrEmpty(equipment) && arm.boundEquipmentThingId != -1)
+                    equipment = $"weapon #{arm.boundEquipmentThingId}";
+                else if (string.IsNullOrEmpty(equipment) && arm.boundAsSecondary != -1)
+                    equipment = $"secondary for #{arm.boundAsSecondary}";
+                equipment ??= "free";
 
-            if (offHandStance != null && !(offHandStance is Stance_Mobile && offHandStanceCooldown == "0"))
-                stanceString += "\nO: " + offHandStance.GetType().Name +
-                                $" (<color={(offHandStanceBusy ? "red" : "green")}>{(offHandStanceCooldown)}</color>) {offHandStanceVerb}";
+                text.Append("\n").Append(armName).Append(": ").Append(equipment).Append(" | ");
+                if (arm.reservationType == ReservationType.None)
+                {
+                    text.Append("Idle (<color=green>0</color> ticks)");
+                    continue;
+                }
 
-            return stanceString;
+                var ticksLeft = arm.untilTick - nowTick;
+                text.Append(arm.reservationType).Append(" (")
+                    .Append("<color=red>").Append(ticksLeft).Append("</color> ticks)");
+
+                var verbText = GetVerbText(arm.Verb);
+                if (!string.IsNullOrEmpty(verbText))
+                    text.Append(" ").Append(verbText);
+            }
+
+            return text.ToString();
+        }
+
+        private static string GetVerbText(Verb verb)
+        {
+            if (verb == null)
+                return "";
+
+            var action = verb.maneuver?.ToString() ?? (verb is Verb_Shoot ? "Shoot" : verb.GetType().Name);
+            var source = verb.tool?.LabelCap ?? verb.EquipmentSource?.LabelNoParenthesisCap;
+            return string.IsNullOrEmpty(source) ? action : action + " by " + source;
         }
     }
 #endif

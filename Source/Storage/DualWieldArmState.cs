@@ -19,6 +19,10 @@ public class DualWieldArmSlot : IExposable
 	public LocalTargetInfo Target;
 	public ReservationType reservationType = ReservationType.None;
 	public string Name;
+
+	internal LocalTargetInfo PreviousTarget;
+	internal int renderUntilTick = -1;
+	
 	
 	public bool isFilled => boundEquipmentThingId != -1 || boundAsSecondary != -1;
 	public bool isNonSecondaryFilled => boundEquipmentThingId != -1;
@@ -62,6 +66,8 @@ public class DualWieldArmSlot : IExposable
 		untilTick = warmup.ticksLeft + nowTick;
 		reservationType = ReservationType.Warmup;
 		warmupTick = nowTick;
+		PreviousTarget = LocalTargetInfo.Invalid;
+		renderUntilTick = -1;
 	}
 
 	public void ApplyCooldown(Stance_Cooldown cooldown, int nowTick)
@@ -71,12 +77,16 @@ public class DualWieldArmSlot : IExposable
 		untilTick = cooldown.ticksLeft + nowTick;
 		reservationType = ReservationType.Cooldown;
 		warmupTick = -1;
+		PreviousTarget = LocalTargetInfo.Invalid;
+		renderUntilTick = -1;
 	}
 
 	public void Reset()
 	{
 		Verb = null;
-		Target = null;
+		PreviousTarget = Target;
+		renderUntilTick = untilTick + 5;
+		Target = LocalTargetInfo.Invalid;
 		untilTick = -1;
 		reservationType = ReservationType.None;
 		warmupTick = -1;

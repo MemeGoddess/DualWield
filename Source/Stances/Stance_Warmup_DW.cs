@@ -80,11 +80,13 @@ namespace DualWield.Stances
             if (!cancelBusyStancesSoft)
                 return;
 
-            var pawn = pawnField.GetValue(__instance) as Pawn;
+            if (pawnField.GetValue(__instance) is not Pawn pawn)
+                return;
 
-            var stances = pawn?.GetStancesOffHand();
+            if (pawn.RunAndGunEnabled())
+                return;
 
-            stances?.CancelBusyStanceSoft();
+            pawn.GetStancesOffHand()?.CancelBusyStanceSoft();
         }
     }
 }

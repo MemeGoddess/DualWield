@@ -98,14 +98,14 @@ namespace DualWield
 
         public static bool RunAndGunEnabled(this Pawn pawn)
         {
-            if (!(pawn?.AllComps.FirstOrDefault(x => x.GetType().Name == "CompRunAndGun") is { } comp)) 
+            if (!CompatibilityHelper.RunAndGunInstalled)
                 return false;
 
-            var traverse = Traverse.Create(comp);
-            return 
-                traverse.Field("isEnabled").GetValue<bool>() || 
-                traverse.Property("isEnabled").GetValue<bool>();
+            var comp = pawn.AllComps.FirstOrDefault(x => x.GetType() == CompatibilityHelper.CompRunAndGun);
+            if (comp == null)
+                return false;
 
+            return CompatibilityHelper.CompRunAndGunIsEnabled.GetValue(comp) is true;
         }
 
     }

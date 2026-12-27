@@ -25,7 +25,7 @@ public static class Stance_Busy_StanceBusy_DualWield_Patch
             return;
 
         // TODO Lol RunAndGun can be enabled with 1 check here
-        if (__instance.stanceTracker.pawn.CurJobDef == JobDefOf.Goto || pawn.pather.MovingNow)
+        if (!(CompatibilityHelper.RunAndGunInstalled && pawn.RunAndGunEnabled()) && (__instance.stanceTracker.pawn.CurJobDef == JobDefOf.Goto || pawn.pather.MovingNow))
             return;
 
         var state = comp.GetOrCreatePawnState(pawn);

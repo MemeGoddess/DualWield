@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Patch>
+    <Operation Class="PatchOperationAdd">
+        <xpath>Defs/PawnRenderTreeDef[defName="Humanlike"]/root/children/li[tagDef="Body"]/children</xpath>
+        <value>
+            <li Class="DualWield.PawnRenderNodeProperties_DualWield">
+                <debugLabel>Dual Wield extra weapons</debugLabel>
+                <workerClass>DualWield.PawnRenderNodeWorker_DualWield</workerClass>
+            </li>
+        </value>
+    </Operation>
+</Patch>

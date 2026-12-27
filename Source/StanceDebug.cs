@@ -3,6 +3,7 @@ using DualWield.Extensions;
 using DualWield.Storage;
 using HarmonyLib;
 using Tacticowl.DualWield;
+using UnityEngine;
 using Verse;
 
 namespace DualWield
@@ -27,7 +28,11 @@ namespace DualWield
                 return "";
             var state = component.GetOrCreatePawnState(pawn);
 
-            return GetArmStateText(state, Find.TickManager?.TicksGame ?? 0);
+            var arms = GetArmStateText(state, Find.TickManager?.TicksGame ?? 0);
+            var stance = pawn.stances.curStance;
+            var stanceTest = stance.GetType().Name.Colorize(stance.StanceBusy ? Color.red : Color.green);
+
+            return "\n" + stanceTest + arms;
         }
 
         private static string GetArmStateText(DualWieldPawnState state, int nowTick)
